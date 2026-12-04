@@ -14,6 +14,29 @@ as “not available” — never invented.
 A real sample output is in [`examples/sample-report.md`](examples/sample-report.md)
 (BONK, generated live on 2026-12-04).
 
+## Screenshots
+
+Captured on 2026-12-04 in headless Chromium from the project's own
+`web/index.html` (the sample views show the page after its “Load verified
+BONK sample” action ran) and from an actual CLI run.
+
+**Web UI — start screen (token input, optional Pro key field, actions):**
+
+![Web UI start screen](docs/screenshots/IMG_8143.png)
+
+**Web UI — verified BONK sample report (snapshot with per-figure sources):**
+
+![BONK sample report in the web UI](docs/screenshots/IMG_8144.png)
+
+**Web UI — transparent risk rating (MEDIUM, score 3), data gaps and sources:**
+
+![Risk rating, data gaps and sources](docs/screenshots/IMG_8145.png)
+
+**CLI — actual output of a live `python3 src/report.py bonk` run
+(2026-12-04 09:41 UTC, no key), rendered in terminal style:**
+
+![CLI BONK report output](docs/screenshots/IMG_8146.png)
+
 ## Quick start
 
 No API key is needed for v1. You only need Python 3.10+ (standard library
@@ -156,13 +179,22 @@ than verified.
 
 ## Demo (≤ 3 minutes)
 
-See [`demo/demo-script.md`](demo/demo-script.md). Outline: the problem
+An assembled demo video is included:
+[`demo/demo-video.mp4`](demo/demo-video.mp4) — 1:47.9, English TTS
+narration with burned-in English subtitles (sidecar:
+[`demo/demo-subtitles.srt`](demo/demo-subtitles.srt)). It is a narrated
+slideshow built from the real screenshots above and actual CLI output —
+not a continuous screen recording and not AI-generated imagery; see
+[`demo/recording-pack.md`](demo/recording-pack.md) for the shot list,
+the exact narration, and how to re-record it live. **Before submission
+the MP4 still has to be uploaded to YouTube / Loom / X** so the form can
+carry a publicly viewable video link.
+
+Script outline: [`demo/demo-script.md`](demo/demo-script.md) — the problem
 (0:00–0:20) → live BONK run by mint address (0:20–1:30) → report findings:
 liquidity, mint/freeze authority both renounced, concentration, the
 explained risk score (1:30–2:30) → how CoinGecko + Solana are used and
 how to reproduce every number (2:30–3:00).
-
-<!-- Screenshots/GIFs (2–4) to be added before submission. -->
 
 ## Files
 
@@ -176,6 +208,10 @@ how to reproduce every number (2:30–3:00).
 - `.env.example` — optional `COINGECKO_API_KEY`, `SOLANA_RPC_URL`, `SOLANA_RPC_URLS`
 - `examples/sample-report.md` — real generated memo (BONK, 2026-12-04)
 - `demo/demo-script.md` — 3-minute demo outline
+- `demo/demo-video.mp4` / `demo/demo-subtitles.srt` — assembled narrated
+  demo video (1:47.9) and its subtitle sidecar
+- `demo/recording-pack.md` — shot list, recorded narration, re-recording steps
+- `docs/screenshots/` — the four screenshots used above and in the video
 
 ## Status — what v1 does and does not do
 
@@ -199,8 +235,15 @@ RPC fallback attempted and honestly reported (see gaps).
   gap for both BONK and JUP. With `COINGECKO_API_KEY` set this no longer
   matters — Pro `top_holders` is tried first and the RPC is only a
   fallback. A dedicated RPC endpoint (`SOLANA_RPC_URL`) would also help.
-- Web UI is a draft (see above): offline-tested, live in-browser run pending.
-- No screenshots/GIFs or demo video yet.
+- Web UI is a draft (see above): offline-tested; the page and its sample
+  view were rendered and screenshotted in headless Chromium on
+  2026-12-04, but the “Run live analysis” button has still not been
+  click-tested against the live APIs in a browser.
+- Screenshots (4) and an assembled narrated demo video (1:47.9) were
+  added on 2026-12-04 — see Screenshots and Demo above. The video is a
+  slideshow of real captures, not a continuous live screen recording,
+  and it still needs a public upload (YouTube / Loom / X) for the
+  submission form.
 
 **Submission checklist (Long Tail, AI Agents track):** public GitHub repo
 + live demo/repo link + ≤ 3-minute demo video + this README.

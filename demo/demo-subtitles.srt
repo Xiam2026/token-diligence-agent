@@ -1,0 +1,115 @@
+1
+00:00:00,000 --> 00:00:02,356
+A token's price tells you only its price.
+
+2
+00:00:02,356 --> 00:00:06,839
+It does not tell you whether liquidity is thin, whether someone can mint more,
+
+3
+00:00:06,839 --> 00:00:08,793
+or whether supply is concentrated.
+
+4
+00:00:08,793 --> 00:00:12,758
+The Token Due-Diligence Agent checks those questions in one workflow,
+
+5
+00:00:12,758 --> 00:00:14,712
+and every figure names its source.
+
+6
+00:00:15,312 --> 00:00:18,931
+Here is the verified BONK sample in the browser interface.
+
+7
+00:00:18,931 --> 00:00:24,235
+The agent resolves a Solana mint address through GeckoTerminal to the CoinGecko coin,
+
+8
+00:00:24,235 --> 00:00:28,042
+then combines CoinGecko market data, seven-day price history,
+
+9
+00:00:28,042 --> 00:00:32,846
+GeckoTerminal pool liquidity, and Solana mint data. The snapshot shows price,
+
+10
+00:00:32,846 --> 00:00:37,027
+market cap, rank, volume, all-time-high drawdown, and total supply,
+
+11
+00:00:37,027 --> 00:00:39,024
+each labelled with its endpoint.
+
+12
+00:00:39,624 --> 00:00:44,217
+The findings are explained, not hidden inside a black box. In this sample,
+
+13
+00:00:44,217 --> 00:00:46,700
+thin on-chain liquidity adds two points,
+
+14
+00:00:46,700 --> 00:00:51,044
+and a price more than ninety percent below its all-time high adds one,
+
+15
+00:00:51,044 --> 00:00:56,506
+producing a medium rating with a score of three. The report also states what is missing.
+
+16
+00:00:56,506 --> 00:01:00,540
+Holder concentration was not available in this no-key sample run,
+
+17
+00:01:00,540 --> 00:01:05,506
+so that signal contributed zero instead of being estimated. With an Analyst key,
+
+18
+00:01:05,506 --> 00:01:10,657
+A verified BONK response reported a largest holder of ten point three nine five one
+
+19
+00:01:10,657 --> 00:01:11,154
+percent,
+
+20
+00:01:11,154 --> 00:01:15,312
+CoinGecko Pro top holders becomes the primary concentration source.
+
+21
+00:01:15,312 --> 00:01:18,912
+and a top ten share of about forty point six five percent.
+
+22
+00:01:19,512 --> 00:01:22,176
+The same analysis runs from the command line.
+
+23
+00:01:22,176 --> 00:01:26,439
+This live BONK run reproduced the sourced snapshot and liquidity tables.
+
+24
+00:01:26,439 --> 00:01:29,873
+Mint and freeze authorities are read directly from Solana.
+
+25
+00:01:29,873 --> 00:01:33,426
+When either authority remains set, the rules add two points.
+
+26
+00:01:33,426 --> 00:01:36,268
+CoinGecko provides the market and on-chain data,
+
+27
+00:01:36,268 --> 00:01:40,294
+Solana provides mint controls and the fallback concentration source,
+
+28
+00:01:40,294 --> 00:01:44,556
+and the agent never trades or touches a wallet. The code, sample report,
+
+29
+00:01:44,556 --> 00:01:47,280
+and reproduction steps are in this repository.
