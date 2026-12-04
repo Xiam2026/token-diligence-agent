@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Due-Diligence Agent — Long Tail Hackathon</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; line-height: 1.55; }
+  h1 { font-size: 1.5rem; } h2 { font-size: 1.15rem; margin-top: 1.8rem; border-bottom: 1px solid #ddd; padding-bottom: .3rem; }
+  input[type=text] { width: 100%; padding: .6rem; font-size: 1rem; box-sizing: border-box; }
+  button { padding: .55rem 1rem; font-size: 1rem; margin: .4rem .4rem 0 0; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: wait; }
+  table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+  th, td { border: 1px solid #ddd; padding: .4rem .55rem; text-align: left; }
+  td.num { text-align: right; }
+  .badge { display: inline-block; padding: .15rem .6rem; border-radius: 999px; font-weight: 700; color: #fff; }
+  .LOW { background: #2e7d32; } .MEDIUM { background: #e65100; } .HIGH { background: #c62828; } .VERYHIGH { background: #6a1b9a; }
+  .muted { color: #666; font-size: .9rem; }
+  .gap { background: #fff8e1; padding: .6rem .8rem; border-left: 4px solid #f9a825; }
+  #status { margin: .8rem 0; font-size: .95rem; }
+  code { background: #f4f4f4; padding: .1rem .3rem; border-radius: 3px; }
+</style>
+</head>
+<body>
+<h1>Token Due-Diligence Agent</h1>
+<p class="muted">Long Tail Hackathon · AI Agents track (CoinGecko API + Solana).
+Give it a Solana token — mint address, CoinGecko id, or ticker — and it builds a short
+due-diligence memo in your browser. No API key, no server, no wallet, no trading.
+Every figure names its source; anything unavailable is marked “not available”, never invented.
+Data provided by <a href="https://www.coingecko.com">CoinGecko</a> and
+<a href="https://www.geckoterminal.com">GeckoTerminal</a>. Not financial advice.</p>
+
+<label for="token"><strong>Solana token</strong> — mint address, CoinGecko id, or ticker (BONK, JUP, SOL…)</label><br>
+<input id="token" type="text" value="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" placeholder="e.g. BONK or DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263">
+<br>
+<label for="cgkey"><strong>Optional: your CoinGecko Pro / Analyst API key</strong> — used only for holder concentration (Pro <code>top_holders</code>)</label><br>
+<input id="cgkey" type="password" autocomplete="off" placeholder="Leave empty to use the free Solana RPC fallback — no key is stored anywhere">
+<p class="muted">Key safety: the key is read from this password field into page memory for this run only,
+sent solely to <code>pro-api.coingecko.com</code> in the <code>x-cg-pro-api-key</code> header, and is
+<strong>never stored</strong> (no localStorage, no cookies, no server — this page has no backend) and never
+embedded in this file. If the Pro call fails for any reason (including browser CORS), the page falls back
+to the public Solana RPC for holder concentration, exactly like the CLI.</p>
+<button id="runBtn" onclick="runLive()">Run live analysis</button>
+<button onclick="loadSample()">Load verified BONK sample (2026-12-04)</button>
+<button onclick="setToken('JUP')">JUP</button>
+<button onclick="setToken('SOL')">SOL</button>
+<button onclick="setToken('BONK')">BONK</button>
+<p class="muted">Live run calls CoinGecko, GeckoTerminal and the public Solana RPC
+directly from your browser (same endpoints and priority as the CLI in <code>src/report.py</code>:
+holder concentration comes from CoinGecko Pro <code>top_holders</code> when you supply a key above,
+otherwise from Solana RPC <code>getTokenLargestAccounts</code>).
+Free tiers rate-limit: if a call fails with 429 the report still renders and lists it under Data gaps.</p>
+
+<div id="status" role="status"></div>
+<div id="report"></div>
+
+<script>
+"use strict";
+const CG = "https://api.coingecko.com/api/v3";
+const GT = "https://api.geckoterminal.com/api/v2";
+const RPC_URLS = ["https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com", "https://rpc.ankr.com/solana"];
+const TICKER_MAP = { SOL:"solana", BONK:"bonk", JUP:"jupiter-exchange-solana", WIF:"dogwifcoin", POPCAT:"popcat", RAY:"raydium", ORCA:"orca", PYTH:"pyth-network", JTO:"jito-governance-token", RENDER:"render-token", USDC:"usd-coin", USDT:"tether", MEW:"cat-in-a-dogs-world", BOME:"book-of-meme" };
+const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const sources = [];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = (v, d=0) => v == null || isNaN(v) ? "n/a" : Number(v).toLocaleString("en-US", {maximumFractionDigits: d});
+const fmtPrice = v => { if (v == null || isNaN(v)) return "n/a"; v = Number(v); return v >= 1 ? "$" + v.toLocaleString("en-US", {maximumFractionDigits: 4}) : "$" + v.toFixed(10).replace(/0+$/, "").replace(/\.$/, ""); };
+const fmtPct = (v, signed=true) => v == null || isNaN(v) ? "n/a" : (signed && v > 0 ? "+" : "") + Number(v).toFixed(2) + "%";
+
+function srcOk(label, ref) { sources.push({label, ref, status: "OK"}); }
+function srcFail(label, ref, err) { sources.push({label, ref, status: "FAILED (" + err + ")"}); }
+
+async function fetchJSON(url, opts, retries=2) {
+  let last;
+  for (let a = 0; a <= retries; a++) {
+    try {
+      const r = await fetch(url, opts);
+      if (!r.ok) { if ((r.status === 429 || r.status >= 500) && a < retries) { await sleep(2000 * (a + 1)); continue; } throw new Error("HTTP " + r.status); }
+      return await r.json();
+    } catch (e) { last = e; if (a < retries) await sleep(1500 * (a + 1)); }
+  }
+  throw last;
+}
+
+async function rpc(method, params) {
+  let last;
+  for (const url of RPC_URLS) {
+    try {
+      const out = await fetchJSON(url, { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({jsonrpc: "2.0", id: 1, method, params}) }, 1);
+      if (out.error) throw new Error(JSON.stringify(out.error));
+      return out.result;
+    } catch (e) { last = e; }
+  }
+  throw last;
+}
+
+/* Same transparent rules as src/report.py — thresholds and bands identical. */
+function computeRisk(ctx) {
+  const sig = [];
+  const add = (name, pts, ev) => { if (pts) sig.push({name, pts, ev}); };
+  const liq = ctx.totalPoolReserveUsd;
+  if (liq != null) {
+    if (liq < 100000) add("Very thin on-chain liquidity", 3, "top pools hold $" + fmt(liq) + " total reserve (GeckoTerminal pools)");
+    else if (liq < 1000000) add("Thin on-chain liquidity", 2, "top pools hold $" + fmt(liq) + " total reserve (GeckoTerminal pools)");
+    else if (liq < 10000000) add("Modest on-chain liquidity", 1, "top pools hold $" + fmt(liq) + " total reserve (GeckoTerminal pools)");
+  }
+  if (ctx.topPoolSharePct != null && ctx.topPoolSharePct > 80) add("Liquidity concentrated in a single pool", 1, "largest pool = " + ctx.topPoolSharePct.toFixed(1) + "% of top-pool reserve");
+  /* Holder concentration — same thresholds as src/report.py:
+     top 10 > 50% -> +2, > 30% -> +1; largest holder > 20% -> +2, > 10% -> +1. */
+  const holderSrc = ctx.holderSource || "holder data";
+  if (ctx.top10SharePct != null) {
+    if (ctx.top10SharePct > 50) add("Top 10 holders hold >50% of supply", 2, "top 10 holders = " + ctx.top10SharePct.toFixed(1) + "% of supply (" + holderSrc + ")");
+    else if (ctx.top10SharePct > 30) add("Top 10 holders hold >30% of supply", 1, "top 10 holders = " + ctx.top10SharePct.toFixed(1) + "% of supply (" + holderSrc + ")");
+  }
+  if (ctx.top1SharePct != null) {
+    if (ctx.top1SharePct > 20) add("Single largest holder holds >20% of supply", 2, "largest holder = " + ctx.top1SharePct.toFixed(1) + "% of supply (" + holderSrc + ")");
+    else if (ctx.top1SharePct > 10) add("Single largest holder holds >10% of supply", 1, "largest holder = " + ctx.top1SharePct.toFixed(1) + "% of supply (" + holderSrc + ")");
+  }
+  if (ctx.mintAuthoritySet) add("Mint authority still set (supply can be increased)", 2, "Solana RPC getAccountInfo: mintAuthority is not null");
+  if (ctx.freezeAuthoritySet) add("Freeze authority still set (accounts can be frozen)", 2, "Solana RPC getAccountInfo: freezeAuthority is not null");
+  if (ctx.volatilityPct != null) {
+    if (ctx.volatilityPct > 10) add("Very high 7-day price volatility", 2, "7-day stdev/mean = " + ctx.volatilityPct.toFixed(2) + "% (CoinGecko market_chart)");
+    else if (ctx.volatilityPct > 5) add("High 7-day price volatility", 1, "7-day stdev/mean = " + ctx.volatilityPct.toFixed(2) + "% (CoinGecko market_chart)");
+  }
+  if (ctx.change7dPct != null && Math.abs(ctx.change7dPct) >= 20) add("Large 7-day price move", 1, "7-day change " + fmtPct(ctx.change7dPct));
+  if (ctx.volumeMcapRatio != null) {
+    if (ctx.volumeMcapRatio < 0.02) add("Very low turnover vs market cap", 1, "24h volume / market cap = " + ctx.volumeMcapRatio.toFixed(3) + " (CoinGecko markets)");
+    else if (ctx.volumeMcapRatio > 1.0) add("24h volume exceeds market cap (heavy churn)", 1, "24h volume / market cap = " + ctx.volumeMcapRatio.toFixed(3) + " (CoinGecko markets)");
+  }
+  if (ctx.marketCapUsd != null && ctx.marketCapUsd < 10000000) add("Micro market cap (<$10M)", 1, "market cap $" + fmt(ctx.marketCapUsd));
+  if (ctx.athDrawdownPct != null && ctx.athDrawdownPct <= -90) add("Price >90% below all-time high", 1, "ATH change " + fmtPct(ctx.athDrawdownPct) + " (CoinGecko markets)");
+  const score = sig.reduce((s, x) => s + x.pts, 0);
+  const level = score <= 1 ? "LOW" : score <= 4 ? "MEDIUM" : score <= 7 ? "HIGH" : "VERY HIGH";
+  return {score, level, signals: sig};
+}
+
+function renderReport(d) {
+  const r = computeRisk(d.ctx);
+  const gaps = sources.filter(s => s.status.startsWith("FAILED")).map(s => s.label);
+  let h = "<h2>Token Due-Diligence Report — " + esc(d.name) + " (" + esc(d.symbol) + ")</h2>";
+  h += "<p class='muted'>Generated " + esc(d.generatedAt) + " · CoinGecko mode: " + esc(d.cgMode || "public free tier (no key)") + ". " +
+       "CoinGecko coin id: " + esc(d.coinId || "not available") + " · Solana mint: " + esc(d.mint || "not available") +
+       (d.categories ? "<br>Categories: " + esc(d.categories.join(", ")) : "") + "</p>";
+  h += "<h2>Snapshot</h2><table><tr><th>Metric</th><th>Value</th><th>Source</th></tr>";
+  const rows = [
+    ["Price", fmtPrice(d.price), "CoinGecko /coins/markets (or GeckoTerminal token)"],
+    ["24h change", fmtPct(d.change24h), "CoinGecko /coins/markets"],
+    ["24h range", fmtPrice(d.low24h) + " – " + fmtPrice(d.high24h), "CoinGecko /coins/markets"],
+    ["7-day change", fmtPct(d.ctx.change7dPct), "CoinGecko /coins/{id}/market_chart"],
+    ["7-day volatility (stdev/mean)", d.ctx.volatilityPct != null ? d.ctx.volatilityPct.toFixed(2) + "%" : "n/a", "CoinGecko /coins/{id}/market_chart"],
+    ["Market cap", "$" + fmt(d.ctx.marketCapUsd) + (d.rank ? " (rank #" + d.rank + ")" : ""), "CoinGecko /coins/markets"],
+    ["Fully diluted valuation", "$" + fmt(d.fdv), "CoinGecko /coins/markets / GeckoTerminal"],
+    ["24h volume", "$" + fmt(d.vol24), "CoinGecko /coins/markets"],
+    ["Volume / market cap", d.ctx.volumeMcapRatio != null ? d.ctx.volumeMcapRatio.toFixed(3) : "n/a", "derived from CoinGecko /coins/markets"],
+    ["All-time high", fmtPrice(d.ath) + " (" + fmtPct(d.ctx.athDrawdownPct) + " from ATH)", "CoinGecko /coins/markets"],
+    ["Total supply", d.supplyUi != null ? fmt(d.supplyUi, 0) + " " + esc(d.symbol) : "n/a", "Solana RPC getAccountInfo / GeckoTerminal"],
+  ];
+  for (const [k, v, s] of rows) h += "<tr><td>" + k + "</td><td class='num'>" + v + "</td><td>" + s + "</td></tr>";
+  h += "</table>";
+  h += "<h2>Liquidity &amp; top pools (Solana, via GeckoTerminal)</h2>";
+  if (d.pools && d.pools.length) {
+    h += "<p>Total reserve across the top " + d.pools.length + " pools returned: <strong>$" + fmt(d.ctx.totalPoolReserveUsd) + "</strong>.</p>";
+    h += "<table><tr><th>Pool</th><th>DEX</th><th>Reserve (USD)</th><th>24h volume (USD)</th><th>24h price change</th></tr>";
+    for (const p of d.pools.slice(0, 5)) h += "<tr><td>" + esc(p.name) + "</td><td>" + esc(p.dex) + "</td><td class='num'>$" + fmt(p.reserve) + "</td><td class='num'>$" + fmt(p.vol24) + "</td><td class='num'>" + fmtPct(p.chg24) + "</td></tr>";
+    h += "</table>";
+  } else h += "<p>Not available — GeckoTerminal pools endpoint returned no data (see Sources).</p>";
+  h += "<h2>Holder concentration</h2>";
+  if (d.topShares && d.holderSource === "CoinGecko Pro onchain top_holders") {
+    h += "<p>Largest <strong>holders</strong> as reported by CoinGecko's on-chain data (holder addresses can still be exchange, custody, pool or vesting wallets — a concentration signal, not a count of independent people):</p><ul>";
+    for (const n of [1, 5, 10, 20]) if (d.topShares[n] != null) h += "<li>Top " + n + " holders: <strong>" + d.topShares[n].toFixed(2) + "%</strong> of total supply</li>";
+    h += "</ul><p class='muted'>Source: CoinGecko Pro <code>GET /onchain/networks/solana/tokens/{mint}/top_holders</code> (" + esc(d.holderCount ?? "?") + " holders returned; percentages taken directly from the API). Primary source — Solana RPC below is the fallback.</p>";
+  } else if (d.topShares) {
+    h += "<p>Largest <strong>token accounts</strong> (not unique human holders — exchange, custody, pool and vesting accounts are included):</p><ul>";
+    for (const n of [1, 5, 10, 20]) if (d.topShares[n] != null) h += "<li>Top " + n + " token accounts: <strong>" + d.topShares[n].toFixed(2) + "%</strong> of total supply</li>";
+    h += "</ul><p class='muted'>Source: Solana RPC <code>getTokenLargestAccounts</code> + mint supply from <code>getAccountInfo</code> (fallback — CoinGecko Pro top_holders was not used on this run: no key supplied, or the Pro call failed; see Sources).</p>";
+  } else h += "<p>Not available on this run — neither source returned usable data: CoinGecko Pro <code>top_holders</code> (needs a key in the field above; not supplied or failed) and Solana RPC <code>getTokenLargestAccounts</code> (see Sources). Marked as a data gap, never estimated.</p>";
+  h += "<h2>Token controls (Solana RPC, from the mint account itself)</h2>";
+  if (d.mintInfo) {
+    h += "<ul><li><strong>Mint authority:</strong> " + (d.mintInfo.mintAuthority ? "STILL SET — " + esc(d.mintInfo.mintAuthority) : "renounced / not set (null)") + "</li>" +
+         "<li><strong>Freeze authority:</strong> " + (d.mintInfo.freezeAuthority ? "STILL SET — " + esc(d.mintInfo.freezeAuthority) : "renounced / not set (null)") + "</li>" +
+         "<li><strong>Decimals:</strong> " + esc(d.mintInfo.decimals) + " · <strong>Initialized:</strong> " + esc(d.mintInfo.isInitialized) + "</li></ul>";
+  } else h += "<p>Not available — Solana RPC <code>getAccountInfo</code> for the mint did not return data (see Sources).</p>";
+  h += "<h2>Comparables (market-cap neighbours, CoinGecko)</h2>";
+  if (d.peers && d.peers.length) {
+    h += "<table><tr><th>Token</th><th>Market cap</th><th>24h change</th></tr>";
+    for (const p of d.peers) h += "<tr><td>" + esc(p.name) + " (" + esc((p.symbol || "").toUpperCase()) + ", rank #" + p.market_cap_rank + ")</td><td class='num'>$" + fmt(p.market_cap) + "</td><td class='num'>" + fmtPct(p.price_change_percentage_24h) + "</td></tr>";
+    h += "</table><p class='muted'>" + esc(d.name) + " sits between these tokens by market cap (rank #" + d.rank + "); a size comparison, not a claim the projects are alike.</p>";
+  } else h += "<p>Not available — rank-neighbour lookup did not succeed (see Sources).</p>";
+  h += "<h2>Risk rating (transparent, rule-based)</h2>";
+  h += "<p><span class='badge " + r.level.replace(" ", "") + "'>" + r.level + "</span> — score " + r.score + "</p>";
+  if (r.signals.length) {
+    h += "<table><tr><th>Signal</th><th>Points</th><th>Evidence</th></tr>";
+    for (const s of r.signals) h += "<tr><td>" + esc(s.name) + "</td><td class='num'>+" + s.pts + "</td><td>" + esc(s.ev) + "</td></tr>";
+    h += "</table>";
+  } else h += "<p>No risk signal in the rule set was triggered by the fetched data.</p>";
+  h += "<p class='muted'>Scoring bands: 0–1 LOW · 2–4 MEDIUM · 5–7 HIGH · ≥8 VERY HIGH. A signal whose data was unavailable contributes 0 points and is listed under “Data gaps”, so a low score can also mean “not enough data”, not “safe”. This is a screening heuristic, not investment advice.</p>";
+  h += "<h2>Data gaps on this run</h2>";
+  h += gaps.length ? "<div class='gap'><ul>" + gaps.map(g => "<li>" + esc(g) + "</li>").join("") + "</ul></div>" : "<p>None — every endpoint used returned data.</p>";
+  h += "<h2>Sources &amp; traceability</h2><table><tr><th>Data</th><th>Endpoint</th><th>Status</th></tr>";
+  for (const s of sources) h += "<tr><td>" + esc(s.label) + "</td><td><code>" + esc(s.ref) + "</code></td><td>" + esc(s.status) + "</td></tr>";
+  h += "</table><hr><p class='muted'>Data provided by CoinGecko and GeckoTerminal, and the public Solana JSON RPC. Not financial advice.</p>";
+  document.getElementById("report").innerHTML = h;
+}
+
+function setToken(t) { document.getElementById("token").value = t; }
+
+function loadSample() {
+  sources.length = 0;
+  // Verified figures from examples/sample-report.md — CLI v1 run on BONK, 2026-12-04 08:09 UTC (8 of 9 sources OK; holder concentration 429).
+  const ok = (l, r) => srcOk(l, r);
+  ok("GeckoTerminal token (resolve mint -> CoinGecko id)", "GET api.geckoterminal.com/api/v2/networks/solana/tokens/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263");
+  ok("CoinGecko coin detail (platforms, categories)", "GET https://api.coingecko.com/api/v3/coins/bonk");
+  ok("CoinGecko markets (price, mcap, FDV, volume, ATH)", "GET https://api.coingecko.com/api/v3/coins/markets?ids=bonk");
+  ok("CoinGecko market_chart (7d prices)", "GET https://api.coingecko.com/api/v3/coins/bonk/market_chart?days=7");
+  ok("GeckoTerminal token (on-chain price, FDV, supply)", "GET api.geckoterminal.com/api/v2/networks/solana/tokens/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263");
+  ok("GeckoTerminal top pools (liquidity / reserve)", "GET api.geckoterminal.com/api/v2/networks/solana/tokens/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263/pools");
+  ok("Solana RPC getAccountInfo (mint/freeze authority, supply)", "POST api.mainnet-beta.solana.com getAccountInfo (jsonParsed)");
+  srcFail("Solana RPC getTokenLargestAccounts", "POST api.mainnet-beta.solana.com getTokenLargestAccounts", "HTTP Error 429: Too Many Requests");
+  ok("CoinGecko markets top-250 (rank-neighbour comparables)", "GET https://api.coingecko.com/api/v3/coins/markets?order=market_cap_desc&per_page=250");
+  renderReport({
+    generatedAt: "2026-12-04 08:09 UTC (CLI v1, verified sample — not a live browser fetch)",
+    name: "Bonk", symbol: "BONK", coinId: "bonk", mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+    categories: ["Solana Ecosystem", "Meme", "Dog-Themed", "Solana Meme"],
+    price: 0.000002, change24h: -2.84, low24h: 0.00000196, high24h: 0.00000212,
+    rank: 160, fdv: 176158963, vol24: 30450507, ath: 0.00005825, supplyUi: 87994263480707,
+    mintInfo: { mintAuthority: null, freezeAuthority: null, decimals: 5, isInitialized: true },
+    pools: [
+      {name: "Bonk / SOL", dex: "orca", reserve: 198711, vol24: 265713, chg24: -3.12},
+      {name: "Bonk / USDC", dex: "meteora", reserve: 187724, vol24: 430195, chg24: -2.76},
+      {name: "Bonk / SOL", dex: "orca", reserve: 87129, vol24: 1096, chg24: -3.04},
+      {name: "Bonk / USDC", dex: "zerofi", reserve: 62693, vol24: 43635, chg24: -3.29},
+      {name: "Bonk / SOL", dex: "orca", reserve: 51242, vol24: 9215, chg24: -2.97},
+    ],
+    topShares: null, holderSource: null, holderCount: null,
+    cgMode: "public free tier (no key) — verified CLI sample",
+    peers: [
+      {name: "Spiko US T-Bills Money Market Fund", symbol: "USTBL", market_cap_rank: 158, market_cap: 180089128, price_change_percentage_24h: 0.01},
+      {name: "Lido DAO", symbol: "LDO", market_cap_rank: 159, market_cap: 178942617, price_change_percentage_24h: -3.81},
+      {name: "Compound", symbol: "COMP", market_cap_rank: 161, market_cap: 174353979, price_change_percentage_24h: -0.99},
+      {name: "AINFT", symbol: "NFT", market_cap_rank: 162, market_cap: 173929671, price_change_percentage_24h: -2.15},
+    ],
+    ctx: { totalPoolReserveUsd: 775770, topPoolSharePct: 198711 / 775770 * 100, top10SharePct: null, mintAuthoritySet: false, freezeAuthoritySet: false, volatilityPct: 2.73, change7dPct: -8.98, volumeMcapRatio: 0.173, marketCapUsd: 176158963, athDrawdownPct: -96.56 },
+  });
+  document.getElementById("status").textContent = "Showing the verified BONK sample from the CLI run — use “Run live analysis” for fresh data.";
+}
+
+async function runLive() {
+  const btn = document.getElementById("runBtn");
+  btn.disabled = true;
+  sources.length = 0;
+  const statusEl = document.getElementById("status");
+  const setStatus = t => { statusEl.textContent = t; };
+  try {
+    const input = document.getElementById("token").value.trim();
+    if (!input) throw new Error("Enter a token first.");
+    // Optional user-supplied Pro key: page memory only, never stored.
+    const cgKey = document.getElementById("cgkey").value.trim();
+    const cgBase = cgKey ? "https://pro-api.coingecko.com/api/v3" : CG;
+    const cgOpts = cgKey ? { headers: {"x-cg-pro-api-key": cgKey} } : undefined;
+    const cgMode = cgKey ? "Pro (key supplied on this page, memory only)" : "public free tier (no key)";
+    let coinId = null, mint = null;
+    setStatus("Resolving token…");
+    if (BASE58_RE.test(input) && !Object.values(TICKER_MAP).includes(input)) {
+      mint = input;
+      try {
+        const gt = await fetchJSON(GT + "/networks/solana/tokens/" + mint);
+        coinId = gt?.data?.attributes?.coingecko_coin_id || null;
+        srcOk("GeckoTerminal token (resolve mint -> CoinGecko id)", "GET api.geckoterminal.com/api/v2/networks/solana/tokens/" + mint);
+      } catch (e) { srcFail("GeckoTerminal token (resolve)", mint, e.message); }
+    } else {
+      coinId = TICKER_MAP[input.toUpperCase()] || input.toLowerCase();
+    }
+    let detail = {};
+    if (coinId) {
+      try {
+        detail = await fetchJSON(cgBase + "/coins/" + coinId + "?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false", cgOpts);
+        srcOk("CoinGecko coin detail (platforms, categories)", "GET " + cgBase + "/coins/" + coinId);
+        if (!mint) mint = detail?.platforms?.solana || null;
+      } catch (e) { srcFail("CoinGecko coin detail", "GET " + cgBase + "/coins/" + coinId, e.message); }
+      await sleep(1200);
+    }
+    if (!coinId && !mint) throw new Error("Could not resolve '" + input + "' to a Solana token.");
+    let market = {};
+    if (coinId) {
+      setStatus("Fetching CoinGecko markets…");
+      try {
+        const rows = await fetchJSON(cgBase + "/coins/markets?vs_currency=usd&ids=" + coinId + "&price_change_percentage=24h,7d", cgOpts);
+        market = rows?.[0] || {};
+        if (market.id) srcOk("CoinGecko markets (price, mcap, FDV, volume, ATH)", "GET " + cgBase + "/coins/markets?ids=" + coinId);
+        else srcFail("CoinGecko markets", coinId, "empty result");
+      } catch (e) { srcFail("CoinGecko markets", coinId, e.message); }
+      await sleep(1200);
+    }
+    let prices = [];
+    if (coinId) {
+      try {
+        const chart = await fetchJSON(cgBase + "/coins/" + coinId + "/market_chart?vs_currency=usd&days=7", cgOpts);
+        prices = (chart?.prices || []).map(p => p[1]);
+        srcOk("CoinGecko market_chart (7d prices)", "GET " + cgBase + "/coins/" + coinId + "/market_chart?days=7");
+      } catch (e) { srcFail("CoinGecko market_chart", coinId, e.message); }
+      await sleep(1200);
+    }
+    let gtAttrs = {}, pools = [];
+    if (mint) {
+      setStatus("Fetching GeckoTerminal pools…");
+      try {
+        const gt = await fetchJSON(GT + "/networks/solana/tokens/" + mint);
+        gtAttrs = gt?.data?.attributes || {};
+        srcOk("GeckoTerminal token (on-chain price, FDV, supply)", "GET api.geckoterminal.com/api/v2/networks/solana/tokens/" + mint);
+      } catch (e) { srcFail("GeckoTerminal token", mint, e.message); }
+      try {
+        const gp = await fetchJSON(GT + "/networks/solana/tokens/" + mint + "/pools?page=1");
+        pools = (gp?.data || []).map(p => {
+          const a = p?.attributes || {};
+          return { name: a.name, dex: p?.relationships?.dex?.data?.id || "", reserve: parseFloat(a.reserve_in_usd) || 0, vol24: parseFloat(a?.volume_usd?.h24) || 0, chg24: a?.price_change_percentage?.h24 != null ? parseFloat(a.price_change_percentage.h24) : null };
+        }).sort((a, b) => b.reserve - a.reserve);
+        srcOk("GeckoTerminal top pools (liquidity / reserve)", "GET api.geckoterminal.com/api/v2/networks/solana/tokens/" + mint + "/pools");
+      } catch (e) { srcFail("GeckoTerminal top pools", mint, e.message); }
+    }
+    let mintInfo = null, largest = [];
+    if (mint) {
+      setStatus("Reading the mint account on Solana…");
+      try {
+        const res = await rpc("getAccountInfo", [mint, {encoding: "jsonParsed"}]);
+        mintInfo = res?.value?.data?.parsed?.info || null;
+        if (mintInfo) srcOk("Solana RPC getAccountInfo (mint/freeze authority, supply)", "POST Solana RPC getAccountInfo (jsonParsed)");
+        else srcFail("Solana RPC getAccountInfo", "getAccountInfo", "empty result");
+      } catch (e) { srcFail("Solana RPC getAccountInfo", "getAccountInfo", e.message); }
+    }
+    // Holder concentration, primary source: CoinGecko Pro top_holders —
+    // only when the user typed a key into the password field above.
+    let proHolders = null;
+    if (mint && cgKey) {
+      setStatus("Fetching CoinGecko Pro top holders…");
+      try {
+        const out = await fetchJSON(cgBase + "/onchain/networks/solana/tokens/" + mint + "/top_holders", cgOpts);
+        const raw = out?.data?.attributes?.holders || [];
+        let pcts = raw.map(h => parseFloat(h.percentage)).filter(v => !isNaN(v)).sort((a, b) => b - a);
+        if (!pcts.length) throw new Error("empty result");
+        // Safety net mirroring the CLI: fraction-style values are scaled x100.
+        if (Math.max(...pcts) <= 1 && pcts.reduce((a, b) => a + b, 0) <= 1.05) pcts = pcts.map(v => v * 100);
+        proHolders = { count: pcts.length, pcts };
+        srcOk("CoinGecko Pro top_holders (holder concentration, primary)", "GET " + cgBase + "/onchain/networks/solana/tokens/" + mint + "/top_holders");
+      } catch (e) { srcFail("CoinGecko Pro top_holders (holder concentration, primary)", "GET " + cgBase + "/onchain/networks/solana/tokens/" + mint + "/top_holders", e.message); proHolders = null; }
+    }
+    // Fallback source: Solana RPC largest accounts (skipped if Pro worked).
+    if (mint && !proHolders) {
+      await sleep(3000);
+      try {
+        const res = await rpc("getTokenLargestAccounts", [mint]);
+        largest = res?.value || [];
+        if (largest.length) srcOk("Solana RPC getTokenLargestAccounts (concentration, fallback)", "POST Solana RPC getTokenLargestAccounts");
+        else srcFail("Solana RPC getTokenLargestAccounts (concentration, fallback)", "getTokenLargestAccounts", "empty result");
+      } catch (e) { srcFail("Solana RPC getTokenLargestAccounts (concentration, fallback)", "getTokenLargestAccounts", e.message); }
+    }
+    let peers = [];
+    const rank = market.market_cap_rank;
+    if (coinId && rank && rank <= 250) {
+      setStatus("Fetching market-cap neighbours…");
+      try {
+        const top = await fetchJSON(cgBase + "/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=1", cgOpts);
+        const idx = top.findIndex(r => r.id === coinId);
+        if (idx >= 0) { peers = top.slice(Math.max(0, idx - 2), idx + 3).filter(r => r.id !== coinId); srcOk("CoinGecko markets top-250 (rank-neighbour comparables)", "GET " + cgBase + "/coins/markets?order=market_cap_desc&per_page=250"); }
+        else srcFail("CoinGecko comparables", coinId, "not found in top-250 page");
+      } catch (e) { srcFail("CoinGecko comparables", coinId, e.message); }
+    }
+    const ctx = {};
+    const price = market.current_price ?? (gtAttrs.price_usd ? parseFloat(gtAttrs.price_usd) : null);
+    const mcap = market.market_cap ?? (gtAttrs.market_cap_usd ? parseFloat(gtAttrs.market_cap_usd) : null);
+    const fdv = market.fully_diluted_valuation ?? (gtAttrs.fdv_usd ? parseFloat(gtAttrs.fdv_usd) : null);
+    const vol24 = market.total_volume ?? null;
+    ctx.marketCapUsd = mcap;
+    ctx.volumeMcapRatio = (vol24 && mcap) ? vol24 / mcap : null;
+    ctx.athDrawdownPct = market.ath_change_percentage ?? null;
+    if (prices.length > 1) {
+      ctx.change7dPct = (prices[prices.length - 1] / prices[0] - 1) * 100;
+      const mean = prices.reduce((a, b) => a + b, 0) / prices.length;
+      ctx.volatilityPct = mean ? Math.sqrt(prices.reduce((a, b) => a + (b - mean) ** 2, 0) / prices.length) / mean * 100 : null;
+    }
+    const totalReserve = pools.length ? pools.reduce((a, p) => a + p.reserve, 0) : null;
+    ctx.totalPoolReserveUsd = totalReserve;
+    if (pools.length && totalReserve) ctx.topPoolSharePct = Math.max(...pools.map(p => p.reserve)) / totalReserve * 100;
+    let supplyUi = null;
+    if (mintInfo?.supply && mintInfo?.decimals != null) supplyUi = Number(mintInfo.supply) / 10 ** Number(mintInfo.decimals);
+    else if (gtAttrs.normalized_total_supply) supplyUi = parseFloat(gtAttrs.normalized_total_supply);
+    let topShares = null, holderSource = null, holderCount = null;
+    if (proHolders) {
+      holderSource = "CoinGecko Pro onchain top_holders";
+      holderCount = proHolders.count;
+      topShares = {};
+      for (const n of [1, 5, 10]) if (proHolders.pcts.length >= n) topShares[n] = proHolders.pcts.slice(0, n).reduce((a, b) => a + b, 0);
+    } else if (largest.length && supplyUi) {
+      holderSource = "Solana RPC getTokenLargestAccounts";
+      const amounts = largest.map(a => a.uiAmount || 0).sort((a, b) => b - a);
+      topShares = {};
+      for (const n of [1, 5, 10, 20]) topShares[n] = amounts.slice(0, n).reduce((a, b) => a + b, 0) / supplyUi * 100;
+    }
+    if (topShares) { ctx.top10SharePct = topShares[10] ?? null; ctx.top1SharePct = topShares[1] ?? null; ctx.holderSource = holderSource; }
+    ctx.mintAuthoritySet = mintInfo ? Boolean(mintInfo.mintAuthority) : null;
+    ctx.freezeAuthoritySet = mintInfo ? Boolean(mintInfo.freezeAuthority) : null;
+    renderReport({
+      generatedAt: new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC (live browser run)",
+      name: market.name || gtAttrs.name || coinId || "Unknown token",
+      symbol: (market.symbol || gtAttrs.symbol || "?").toUpperCase(),
+      coinId, mint, categories: detail.categories || [],
+      price, change24h: market.price_change_percentage_24h, low24h: market.low_24h, high24h: market.high_24h,
+      rank, fdv, vol24, ath: market.ath, supplyUi, mintInfo, pools, topShares, holderSource, holderCount, peers, ctx, cgMode,
+    });
+    setStatus("Done — every figure above names its source; check “Data gaps” for anything the free tier could not return.");
+  } catch (e) {
+    setStatus("Error: " + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>
